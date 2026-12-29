@@ -1,14 +1,25 @@
 from tkinter import *
 from torrent_search import *
 from PIL import ImageTk, Image
+import threading
+import webbrowser
 
 handlers = []
 
 
 def clicked():
     inp = inputtxt.get(1.0, "end-1c")
+    btn.config(state=DISABLED)
+    threading.Thread(target=buscar, args=(inp,), daemon=True).start()
+
+def buscar(inp):
+    resultado = listar_torrents(inp)
+    window.after(0, mostrar, resultado)
+
+def mostrar(resultado):
     global handlers
-    handlers= listar_torrents(inp)
+    handlers = resultado
+    btn.config(state=NORMAL)
     listbox.delete(0, END)
 
     for i in range (len(handlers)):
@@ -19,7 +30,10 @@ def clicked():
 def listbox_clicked(event):
     cs = listbox.curselection()
     for list in cs:
-        os.startfile(handlers[list][1])
+        if os.name == "nt":
+            os.startfile(handlers[list][1])
+        else:
+            webbrowser.open(handlers[list][1])
 
 global_offset = 130
 x_offset_adjust = 23
@@ -52,7 +66,7 @@ frame = Frame(window, width=20, height=10)
 frame.pack()
 frame.place(x=10 + x_offset_adjust, y=30)
 
-img = ImageTk.PhotoImage(Image.open("sapo.png"))
+img = ImageTk.PhotoImage(Image.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sapo.png")))
 image = Label(frame, image = img)
 image.pack()
 
@@ -72,7 +86,7 @@ subtitulo_2.place(x = 120 + x_offset_adjust, y=70, in_=window)
 subtitulo_3 = Label(window, text="S - Secondary results, could be in good health but probably aren't.")
 subtitulo_3.place(x = 120 + x_offset_adjust, y=90, in_=window)
 
-subtitulo_4 = Label(window, text="G - Google search results, useful for niche contents.")
+subtitulo_4 = Label(window, text="Only VIP/Trusted uploaders are shown. Always scan files before opening.")
 subtitulo_4.place(x = 120 + x_offset_adjust, y=110, in_=window)
 
 window.mainloop()

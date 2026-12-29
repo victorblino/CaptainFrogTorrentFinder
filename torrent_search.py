@@ -1,6 +1,6 @@
+from urllib.parse import quote, quote_plus, unquote_plus
 from urllib.request import Request, urlopen
-import re
-from googlesearch import search
+import json
 import time
 import os
 
@@ -8,24 +8,14 @@ import os
 
 provedores = []
 
-provedores.append(["sld", "https://solidtorrents.to/search?q=REPLACEMAIS"])
-provedores.append(["tpb", "https://tpb.party/search/REPLACEPORCENTAGEM/1/99/0"])
-provedores.append(["tgy", "https://torrentgalaxy.to/torrents.php?search=REPLACEMAIS#results"])
+provedores.append(["tpb", "https://apibay.org/q.php?q=REPLACEPORCENTAGEM"])
 
-lista_provedores = ["sld", "tpb", "tgy"]
-#lista_provedores = ["tpb"]
-
-#Verifica se um link magnet é válido
-def verify_magnet_link(magnet_link):
-    pattern=re.compile(r"magnet:\?xt=urn:[a-z0-9]+:[a-zA-Z0-9]{32}")
-    result = pattern.match(magnet_link)
-    return result
-
+lista_provedores = ["tpb"]
 
 # Recebe um termo e um provedor, e devolve o link desse provedor
 def get_link(provedor, termo):
-    termo_mais = termo.replace(" ", "+")
-    termo_porcentagem = termo.replace(" ", "%20")
+    termo_mais = quote_plus(termo)
+    termo_porcentagem = quote(termo, safe="")
 
     for i in provedores:
 
@@ -38,6 +28,14 @@ def get_link(provedor, termo):
     return "erro!"
 
 
+# Recebe os torrents do Pirate Bay e devolve tuplas [hash, magnet], com mais seeders primeiro
+# Só aceita quem tem selo VIP ou Trusted, porque os outros não são verificados
+def get_magnets(torrents):
+    torrents = [t for t in torrents if t["id"] != "0" and t["status"] in ("vip", "trusted")]
+    torrents.sort(key=lambda t: int(t["seeders"]), reverse=True)
+    return [[t["info_hash"], "magnet:?xt=urn:btih:" + t["info_hash"] + "&dn=" + quote(t["name"], safe="")] for t in torrents]
+
+
 # Recebe um termo e uma lista de provedores, e devolve uma tupla
 # [magnet, magnet, rating]
 # * significa top n - provável melhor saúde
@@ -45,7 +43,7 @@ def get_link(provedor, termo):
 def get_list_of_torrents(provedores, termo):
     lista_magnets_main = []
     lista_magnets_second = []
-    lista_magnets_google = []
+    vistos = set()
 
     for prov in provedores:
         try:
@@ -54,54 +52,22 @@ def get_list_of_torrents(provedores, termo):
             link = get_link(prov, termo)
 
             req = Request(link, headers={'User-Agent': 'Sapo'})
-            webpage = urlopen(req).read()
+            resposta = json.loads(urlopen(req, timeout=10).read())
 
-            texto_pagina = webpage.decode('ISO-8859-1')
-            lista_split = texto_pagina.split('"')[1:-1]
-
-            for i in (lista_split):
-                if "magnet:?" in i:
-                    pure = i
-                    i = i.replace("&#", "=")
-                    i = i.replace("x3D;", "")
-                    i = i.replace("amp;", "")
-
-                    if i not in lista_magnets_main and i not in lista_magnets_second and contador <= 4:
+            for hash_torrent, i in get_magnets(resposta):
+                if hash_torrent not in vistos:
+                    vistos.add(hash_torrent)
+                    if contador <= 4:
                         lista_magnets_main.append([i, i, "M"])
                         contador = contador + 1
-
-                    if i not in lista_magnets_main and i not in lista_magnets_second and contador > 4:
+                    else:
                         lista_magnets_second.append([i, i, "S"])
-        except:
-            print("Erro no provedor " + prov)
+        except Exception as erro:
+            print("Erro no provedor " + prov + ": " + str(erro))
 
-    query = termo + '"magnet"'
-    
-    try:
-        for j in search(query):
-            try:
-                req = Request(j, headers={'User-Agent': 'Sapo'})
-                webpage = urlopen(req).read()
+    return lista_magnets_main + lista_magnets_second
 
-                texto_pagina = webpage.decode('ISO-8859-1')
 
-                lista_split = texto_pagina.split('"')[1:-1]
-
-                for i in (lista_split):
-                    if "magnet:?" in i:
-                        pure = i
-                        i = i.replace("&#", "=")
-                        i = i.replace("x3D;", "")
-                        i = i.replace("amp;", "")
-
-                        if i not in lista_magnets_main and i not in lista_magnets_second and verify_magnet_link(i):
-                            lista_magnets_google.append([i, i, "G"])
-            except:
-                print("Erro na página " + j)
-        return lista_magnets_main + lista_magnets_second + lista_magnets_google
-    except:
-        print("Erro! Nao foi possivel recuperar busca do Google.")
-        return lista_magnets_main + lista_magnets_second
 # Recebe uma tupla [magnet, magnet, rating] e devolve uma tupla [nome, magnet, rating]
 # É uma função de enbelezamento, removendo deixando o nome da tupla amigável
 def get_torrent_metadata(lista_magnets):
@@ -110,13 +76,13 @@ def get_torrent_metadata(lista_magnets):
         try:
             name = j[0]
             name = name.split('dn=')[1]
-            name = name.split('tr=')[0]
+            name = name.split('&')[0]
 
             name = name.replace("Bitsearch.to", "")
             name = name.replace("%5D", "")
             name = name.replace("%5B", "")
 
-            name = name.replace("+", " ")
+            name = unquote_plus(name)
             name = name.replace(".", " ")
 
             lista_metadata.append([name, j[1], j[2]])
@@ -153,7 +119,7 @@ def print_linha_nome(nome, num, size_linha):
     print("| " + str(num) + " | " + nome + " |")
 
 def listar_torrents(buscar):
-    torrents = get_list_of_torrents(lista_provedores, buscar)
+    torrents = get_list_of_torrents(lista_provedores, buscar.strip())
     handlers = get_torrent_metadata(torrents)
 
     counter = 0
